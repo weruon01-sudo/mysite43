@@ -11,22 +11,50 @@ export default function Home() {
   const [workTasks, setWorkTasks] = useState(0)
   const [newArticle, setNewArticle] = useState('')
   const [articles, setArticles] = useState([])
+  const [allStats, setAllStats] = useState({})
 
+  // Загрузка данных с сервера
   useEffect(() => {
-    const users = JSON.parse(localStorage.getItem('users') || '[]')
+    fetchStats()
+    fetchArticles()
+    checkLogin()
+  }, [])
+
+  const checkLogin = () => {
     const current = localStorage.getItem('currentUser')
-    
+    const users = JSON.parse(localStorage.getItem('users') || '[]')
     if (current && users.find(u => u.username === current)) {
       setCurrentUser(current)
       setIsLoggedIn(true)
-      const stats = JSON.parse(localStorage.getItem(`stats_${current}`) || '{}')
-      setSolvedTasks(stats.solved || 0)
-      setWorkTasks(stats.work || 0)
     }
+  }
 
-    const savedArticles = JSON.parse(localStorage.getItem('articles') || '[]')
-    setArticles(savedArticles)
-  }, [])
+  const fetchStats = async () => {
+    try {
+      const res = await fetch('/api/stats')
+      const stats = await res.json()
+      setAllStats(stats)
+      
+      // Загрузить свои статы
+      const current = localStorage.getItem('currentUser')
+      if (current && stats[current]) {
+        setSolvedTasks(stats[current].solved)
+        setWorkTasks(stats[current].work)
+      }
+    } catch (error) {
+      console.log('Сервер недоступен, использую localStorage')
+    }
+  }
+
+  const fetchArticles = async () => {
+    try {
+      const res = await fetch('/api/articles')
+      const articlesData = await res.json()
+      setArticles(articlesData)
+    } catch (error) {
+      console.log('Статьи недоступны')
+    }
+  }
 
   const registerLogin = (e) => {
     e.preventDefault()
@@ -45,46 +73,61 @@ export default function Home() {
     localStorage.setItem('currentUser', username)
     setCurrentUser(username)
     setIsLoggedIn(true)
-    const stats = JSON.parse(localStorage.getItem(`stats_${username}`) || '{}')
-    setSolvedTasks(stats.solved || 0)
-    setWorkTasks(stats.work || 0)
+    setPage('home')
+    fetchStats() // Загрузить актуальные статы
   }
 
   const logout = () => {
     localStorage.removeItem('currentUser')
     setIsLoggedIn(false)
     setCurrentUser(null)
+    setSolvedTasks(0)
+    setWorkTasks(0)
     setPage('home')
   }
 
-  const updateStats = () => {
+  const updateStats = async () => {
     if (!currentUser) return
-    localStorage.setItem(`stats_${currentUser}`, JSON.stringify({ 
-      solved: solvedTasks, 
-      work: workTasks 
-    }))
-    alert('✅ Статистика сохранена!')
+    
+    try {
+      await fetch('/api/stats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: currentUser,
+          solved: solvedTasks,
+          work: workTasks
+        })
+      })
+      alert('✅ Статистика сохранена для всех!')
+      fetchStats() // Обновить лидеров
+    } catch (error) {
+      alert('Ошибка сохранения, проверь подключение')
+    }
   }
 
-  const publishArticle = () => {
+  const publishArticle = async () => {
     if (!currentUser || !newArticle.trim()) {
       alert('Сначала войди или напиши статью!')
       return
     }
     
-    const newArticleObj = {
-      id: Date.now(),
-      title: `Статья от ${currentUser}`,
-      content: newArticle,
-      author: currentUser,
-      date: new Date().toLocaleString('ru-RU')
+    try {
+      await fetch('/api/articles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: newArticle,
+          author: currentUser
+        })
+      })
+      
+      setNewArticle('')
+      fetchArticles() // Обновить список статей
+      alert('✅ Статья опубликована для всех!')
+    } catch (error) {
+      alert('Ошибка публикации')
     }
-    
-    const updatedArticles = [newArticleObj, ...articles]
-    localStorage.setItem('articles', JSON.stringify(updatedArticles))
-    setArticles(updatedArticles)
-    setNewArticle('')
-    alert('✅ Статья опубликована!')
   }
 
   if (!isLoggedIn) {
@@ -147,13 +190,13 @@ export default function Home() {
           Алгоритм охотника
         </h1>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <button onClick={() => setPage('home')} style={{ 
+          <button onClick={() => { setPage('home'); fetchArticles(); }} style={{ 
             background: '#2d5a4a', color: 'white', padding: '0.75rem 1.5rem', 
             border: 'none', borderRadius: '1rem', fontWeight: 'bold', cursor: 'pointer'
           }}>
             🏠 Главная
           </button>
-          <button onClick={() => setPage('leaders')} style={{ 
+          <button onClick={() => { setPage('leaders'); fetchStats(); }} style={{ 
             background: '#f97316', color: 'black', padding: '0.75rem 1.5rem', 
             border: 'none', borderRadius: '1rem', fontWeight: 'bold', cursor: 'pointer'
           }}>
@@ -251,26 +294,37 @@ export default function Home() {
               🏆 Список лидеров
             </h2>
             <div style={{ display: 'grid', gap: '1rem' }}>
-              {(() => {
-                const users = JSON.parse(localStorage.getItem('users') || '[]')
-                const leaders = users.map(u => {
-                  const stats = JSON.parse(localStorage.getItem(`stats_${u.username}`) || '{}')
-                  return { name: u.username, solved: stats.solved || 0 }
-                }).sort((a, b) => b.solved - a.solved)
-                return leaders.map((user, i) => (
-                  <div key={user.name} style={{ 
-                    background: '#2d5a4a', padding: '1.5rem', borderRadius: '1rem', 
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center'
-                  }}>
-                    <span style={{ fontSize: '1.3rem' }}>
-                      <strong style={{ color: '#f97316' }}># {i+1}</strong> {user.name}
-                    </span>
-                    <span style={{ color: '#f97316', fontSize: '1.5rem', fontWeight: 'bold' }}>
-                      {user.solved} задач
-                    </span>
-                  </div>
-                ))
-              })()}
+              {Object.entries(allStats).length === 0 ? (
+                <div style={{ textAlign: 'center', color: '#f97316' }}>
+                  Загружаем лидеров...
+                </div>
+              ) : (
+                Object.entries(allStats)
+                  .map(([username, stats]) => ({
+                    name: username,
+                    solved: stats.solved || 0,
+                    work: stats.work || 0
+                  }))
+                  .sort((a, b) => b.solved - a.solved)
+                  .map((user, i) => (
+                    <div key={user.name} style={{ 
+                      background: '#2d5a4a', padding: '1.5rem', borderRadius: '1rem', 
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                    }}>
+                      <span style={{ fontSize: '1.3rem' }}>
+                        <strong style={{ color: '#f97316' }}># {i+1}</strong> {user.name}
+                      </span>
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ color: '#f97316', fontSize: '1.5rem', fontWeight: 'bold' }}>
+                          {user.solved} задач
+                        </div>
+                        <div style={{ fontSize: '1rem', color: '#94a3b8' }}>
+                          +{user.work} трудовых
+                        </div>
+                      </div>
+                    </div>
+                  ))
+              )}
             </div>
           </div>
         )}
@@ -330,7 +384,7 @@ export default function Home() {
                 border: 'none', borderRadius: '1rem', fontSize: '1.5rem', 
                 fontWeight: 'bold', cursor: 'pointer', width: '100%'
               }}>
-                💾 СОХРАНИТЬ СТАТИСТИКУ
+                💾 СОХРАНИТЬ СТАТИСТИКУ (для всех!)
               </button>
             </div>
           </div>
